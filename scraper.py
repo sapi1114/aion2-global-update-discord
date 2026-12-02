@@ -109,34 +109,29 @@ def generate_tldr(content):
         return None
 
     try:
-        # 1. Cek daftar model yang tersedia di API Key kamu
         models_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
         m_resp = requests.get(models_url, timeout=15)
         m_resp.raise_for_status()
         models = m_resp.json().get("models", [])
 
-        # Cari model yang mendukung generateContent dan mengandung kata 'flash'
         valid_models = [
             m["name"] for m in models
             if "generateContent" in m.get("supportedGenerationMethods", [])
         ]
-        # Abaikan model khusus suara/gambar (tts, image, audio, live)
         exclude_keywords = ("tts", "image", "audio", "live", "computer", "robotics")
         text_models = [
             m for m in valid_models
             if not any(k in m.lower() for k in exclude_keywords)
         ]
-        flash_models = [m for m in text_models if "flash" in m.lower()]
-        chosen_model = flash_models[0] if flash_models else (text_models[0] if text_models else None)
+        # Urutkan model flash di depan, sisanya sebagai cadangan
+        candidates = [m for m in text_models if "flash" in m.lower()] + [
+            m for m in text_models if "flash" not in m.lower()
+        ]
 
-        if not chosen_model:
+        if not candidates:
             print("Tidak ada model Gemini yang tersedia di API Key ini.")
             return None
 
-        print(f"Menggunakan model AI: {chosen_model}")
-
-        # 2. Minta ringkasan TL;DR menggunakan model yang ditemukan
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/{chosen_model}:generateContent?key={GEMINI_API_KEY}"
         prompt = (
             "Buatkan ringkasan TL;DR yang singkat, padat, dan mudah dibaca dalam bahasa Indonesia "
             "(maksimal 5 poin bullet menggunakan tanda '•') dari patch notes game Aion 2 berikut ini. "
@@ -145,14 +140,24 @@ def generate_tldr(content):
             f"{content[:8000]}"
         )
 
-        resp = requests.post(
-            endpoint,
-            json={"contents": [{"parts": [{"text": prompt}]}]},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        # Coba hingga 3 model cadangan jika model pertama sedang sibuk (503)
+        for chosen_model in candidates[:3]:
+            print(f"Mencoba model AI: {chosen_model}")
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/{chosen_model}:generateContent?key={GEMINI_API_KEY}"
+            try:
+                resp = requests.post(
+                    endpoint,
+                    json={"contents": [{"parts": [{"text": prompt}]}]},
+                    timeout=30,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            except Exception as e:
+                print(f"Model {chosen_model} gagal ({e}), mencoba cadangan...")
+                time.sleep(2)
+
+        return None
     except Exception as e:
         print(f"Gagal membuat TL;DR AI: {e}")
         return None
