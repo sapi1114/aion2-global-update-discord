@@ -108,16 +108,37 @@ def generate_tldr(content):
     if not GEMINI_API_KEY:
         return None
 
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    prompt = (
-        "Buatkan ringkasan TL;DR yang singkat, padat, dan mudah dibaca dalam bahasa Indonesia "
-        "(maksimal 5 poin bullet menggunakan tanda '•') dari patch notes game Aion 2 berikut ini. "
-        "Fokus pada perubahan paling berdampak untuk pemain (event, reward, dungeon, shop, class). "
-        "Langsung tulis poin-poinnya tanpa kalimat pembuka atau penutup.\n\n"
-        f"{content[:8000]}"
-    )
-
     try:
+        # 1. Cek daftar model yang tersedia di API Key kamu
+        models_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
+        m_resp = requests.get(models_url, timeout=15)
+        m_resp.raise_for_status()
+        models = m_resp.json().get("models", [])
+
+        # Cari model yang mendukung generateContent dan mengandung kata 'flash'
+        valid_models = [
+            m["name"] for m in models
+            if "generateContent" in m.get("supportedGenerationMethods", [])
+        ]
+        flash_models = [m for m in valid_models if "flash" in m.lower() and "lite" not in m.lower()]
+        chosen_model = flash_models[0] if flash_models else (valid_models[0] if valid_models else None)
+
+        if not chosen_model:
+            print("Tidak ada model Gemini yang tersedia di API Key ini.")
+            return None
+
+        print(f"Menggunakan model AI: {chosen_model}")
+
+        # 2. Minta ringkasan TL;DR menggunakan model yang ditemukan
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/{chosen_model}:generateContent?key={GEMINI_API_KEY}"
+        prompt = (
+            "Buatkan ringkasan TL;DR yang singkat, padat, dan mudah dibaca dalam bahasa Indonesia "
+            "(maksimal 5 poin bullet menggunakan tanda '•') dari patch notes game Aion 2 berikut ini. "
+            "Fokus pada perubahan paling berdampak untuk pemain (event, reward, dungeon, shop, class). "
+            "Langsung tulis poin-poinnya tanpa kalimat pembuka atau penutup.\n\n"
+            f"{content[:8000]}"
+        )
+
         resp = requests.post(
             endpoint,
             json={"contents": [{"parts": [{"text": prompt}]}]},
