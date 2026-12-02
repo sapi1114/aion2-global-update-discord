@@ -13,12 +13,20 @@ HEADERS = {
 }
 
 
+def clean_text(text):
+    # Rapikan spasi berlebih dan spasi sebelum tanda baca
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s+([.,:;!?)])", r"\1", text)
+    text = re.sub(r"(\()\s+", r"\1", text)
+    return text
+
+
 def get_latest_patch_url():
     res = requests.get(BASE_URL, headers=HEADERS, timeout=15)
     res.raise_for_status()
+    res.encoding = "utf-8"
     soup = BeautifulSoup(res.text, "html.parser")
 
-    # Cari semua link yang mengandung pola /guides/patch-YYYY-MM-DD
     patch_links = set()
     for a in soup.find_all("a", href=True):
         href = a["href"]
@@ -27,35 +35,79 @@ def get_latest_patch_url():
 
     if not patch_links:
         return None
-
-    # Urutkan secara alfabetis (format YYYY-MM-DD otomatis menempatkan yang terbaru di akhir)
     return sorted(patch_links)[-1]
 
 
 def extract_changelog(url):
     res = requests.get(url, headers=HEADERS, timeout=15)
     res.raise_for_status()
+    res.encoding = "utf-8"  # Fix karakter rusak seperti â€"
     soup = BeautifulSoup(res.text, "html.parser")
 
-    title = soup.find("h1").get_text(strip=True) if soup.find("h1") else "Patch Notes Terbaru"
-
-    # Ambil konten utama dari <article> atau <main>
+    title = clean_text(soup.find("h1").get_text()) if soup.find("h1") else "Patch Notes Terbaru"
     container = soup.find("article") or soup.find("main") or soup.body
 
-    # Hapus elemen navigasi/script yang tidak perlu
-    for tag in container(["script", "style", "nav", "footer"]):
+    # Hapus elemen yang bikin berantakan (script, nav, angka catatan kaki <sup>)
+    for tag in container(["script", "style", "nav", "footer", "sup"]):
         tag.decompose()
 
-    lines = [line.strip() for line in container.get_text("\n").splitlines() if line.strip()]
-    content = "\n".join(lines)
+    # Hapus badge "Datamine" / "Inference" jika ada di dalam span/button
+    for tag in container.find_all(["span", "button", "a"]):
+        if tag.get_text(strip=True).lower() in ["datamine", "inference"]:
+            tag.decompose()
+
+    output = []
+
+    for elem in container.find_all(["h2", "h3", "p", "ul", "ol", "table"], recursive=True):
+        # Hindari duplikasi elemen yang berada di dalam list atau tabel
+        if elem.find_parent(["ul", "ol", "table"]):
+            continue
+
+        tag_name = elem.name
+
+        if tag_name == "h2":
+            text = clean_text(elem.get_text(" "))
+            if text.lower() == "sources":
+                break  # Berhenti sebelum bagian Sources/referensi
+            if text:
+                output.append(f"\n### 📌 {text}")
+
+        elif tag_name == "h3":
+            text = clean_text(elem.get_text(" "))
+            if text:
+                output.append(f"\n**{text}**")
+
+        elif tag_name == "p":
+            text = clean_text(elem.get_text(" "))
+            if text:
+                output.append(text)
+
+        elif tag_name in ["ul", "ol"]:
+            for li in elem.find_all("li", recursive=False):
+                text = clean_text(li.get_text(" "))
+                if text:
+                    output.append(f"• {text}")
+
+        elif tag_name == "table":
+            rows = elem.find_all("tr")
+            for idx, row in enumerate(rows):
+                cols = [clean_text(c.get_text(" ")) for c in row.find_all(["th", "td"])]
+                cols = [c for c in cols if c]
+                if not cols:
+                    continue
+                if idx == 0 and row.find("th"):
+                    output.append(f"> **{' | '.join(cols)}**")
+                else:
+                    output.append(f"> • {' — '.join(cols)}")
+
+    content = "\n".join(output)
     return title, content
 
 
 def send_to_discord(title, url, content):
-    header = f"## 📢 {title}\n🔗 {url}\n\n"
+    header = f"## 📢 {title}\n🔗 <{url}>\n"
     full_text = header + content
 
-    # Pecah teks per maksimal 1900 karakter (limit Discord adalah 2000 karakter)
     chunks = []
     current_chunk = ""
     for line in full_text.splitlines(keepends=True):
@@ -70,7 +122,7 @@ def send_to_discord(title, url, content):
     for chunk in chunks:
         resp = requests.post(WEBHOOK_URL, json={"content": chunk}, timeout=15)
         resp.raise_for_status()
-        time.sleep(1)  # Jeda 1 detik untuk menghindari rate limit Discord
+        time.sleep(1)
 
 
 def main():
