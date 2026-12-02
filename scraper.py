@@ -120,8 +120,14 @@ def generate_tldr(content):
             m["name"] for m in models
             if "generateContent" in m.get("supportedGenerationMethods", [])
         ]
-        flash_models = [m for m in valid_models if "flash" in m.lower() and "lite" not in m.lower()]
-        chosen_model = flash_models[0] if flash_models else (valid_models[0] if valid_models else None)
+        # Abaikan model khusus suara/gambar (tts, image, audio, live)
+        exclude_keywords = ("tts", "image", "audio", "live", "computer", "robotics")
+        text_models = [
+            m for m in valid_models
+            if not any(k in m.lower() for k in exclude_keywords)
+        ]
+        flash_models = [m for m in text_models if "flash" in m.lower()]
+        chosen_model = flash_models[0] if flash_models else (text_models[0] if text_models else None)
 
         if not chosen_model:
             print("Tidak ada model Gemini yang tersedia di API Key ini.")
