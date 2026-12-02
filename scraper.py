@@ -164,7 +164,8 @@ def generate_tldr(content):
 
 
 def send_to_discord(title, url, content, tldr=None):
-    header = f"## 📢 {title}\n🔗 <{url}>\n\n"
+    role_mention = "<@&1566792170386755726>"
+    header = f"{role_mention}\n## 📢 {title}\n🔗 <{url}>\n\n"
     if tldr:
         header += f"### ✨ TL;DR (Ringkasan)\n{tldr}\n\n---\n\n"
 
