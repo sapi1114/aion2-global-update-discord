@@ -108,7 +108,8 @@ def generate_tldr(content):
     if not GEMINI_API_KEY:
         return None
 
-        endpoint = f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"    prompt = (
+        endpoint = f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"    
+        prompt = (
         "Buatkan ringkasan TL;DR yang singkat, padat, dan mudah dibaca dalam bahasa Indonesia "
         "(maksimal 5 poin bullet menggunakan tanda '•') dari patch notes game Aion 2 berikut ini. "
         "Fokus pada perubahan paling berdampak untuk pemain (event, reward, dungeon, shop, class). "
