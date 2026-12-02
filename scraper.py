@@ -7,6 +7,7 @@ from urllib.parse import urljoin
 
 BASE_URL = "https://aion2maps.com/guides/"
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 STATE_FILE = "last_patch.txt"
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -14,7 +15,6 @@ HEADERS = {
 
 
 def clean_text(text):
-    # Rapikan spasi berlebih dan spasi sebelum tanda baca
     text = re.sub(r"\s+", " ", text).strip()
     text = re.sub(r"\s+([.,:;!?)])", r"\1", text)
     text = re.sub(r"(\()\s+", r"\1", text)
@@ -41,17 +41,15 @@ def get_latest_patch_url():
 def extract_changelog(url):
     res = requests.get(url, headers=HEADERS, timeout=15)
     res.raise_for_status()
-    res.encoding = "utf-8"  # Fix karakter rusak seperti â€"
+    res.encoding = "utf-8"
     soup = BeautifulSoup(res.text, "html.parser")
 
     title = clean_text(soup.find("h1").get_text()) if soup.find("h1") else "Patch Notes Terbaru"
     container = soup.find("article") or soup.find("main") or soup.body
 
-    # Hapus elemen yang bikin berantakan (script, nav, angka catatan kaki <sup>)
     for tag in container(["script", "style", "nav", "footer", "sup"]):
         tag.decompose()
 
-    # Hapus badge "Datamine" / "Inference" jika ada di dalam span/button
     for tag in container.find_all(["span", "button", "a"]):
         if tag.get_text(strip=True).lower() in ["datamine", "inference"]:
             tag.decompose()
@@ -59,28 +57,27 @@ def extract_changelog(url):
     output = []
 
     for elem in container.find_all(["h2", "h3", "p", "ul", "ol", "table"], recursive=True):
-        # Hindari duplikasi elemen yang berada di dalam list atau tabel
         if elem.find_parent(["ul", "ol", "table"]):
             continue
 
         tag_name = elem.name
+        raw_text = clean_text(elem.get_text(" "))
+
+        # Berhenti sebelum bagian referensi / Sources yang sering bocor
+        if raw_text.lower() == "sources" or "an entry is either a research note" in raw_text.lower():
+            break
 
         if tag_name == "h2":
-            text = clean_text(elem.get_text(" "))
-            if text.lower() == "sources":
-                break  # Berhenti sebelum bagian Sources/referensi
-            if text:
-                output.append(f"\n### 📌 {text}")
+            if raw_text:
+                output.append(f"\n### 📌 {raw_text}")
 
         elif tag_name == "h3":
-            text = clean_text(elem.get_text(" "))
-            if text:
-                output.append(f"\n**{text}**")
+            if raw_text:
+                output.append(f"\n**{raw_text}**")
 
         elif tag_name == "p":
-            text = clean_text(elem.get_text(" "))
-            if text:
-                output.append(text)
+            if raw_text:
+                output.append(raw_text)
 
         elif tag_name in ["ul", "ol"]:
             for li in elem.find_all("li", recursive=False):
@@ -98,14 +95,47 @@ def extract_changelog(url):
                 if idx == 0 and row.find("th"):
                     output.append(f"> **{' | '.join(cols)}**")
                 else:
-                    output.append(f"> • {' — '.join(cols)}")
+                    if len(cols) > 1:
+                        output.append(f"> • **{cols[0]}** | {' | '.join(cols[1:])}")
+                    else:
+                        output.append(f"> • {cols[0]}")
 
     content = "\n".join(output)
     return title, content
 
 
-def send_to_discord(title, url, content):
-    header = f"## 📢 {title}\n🔗 <{url}>\n"
+def generate_tldr(content):
+    if not GEMINI_API_KEY:
+        return None
+
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    prompt = (
+        "Buatkan ringkasan TL;DR yang singkat, padat, dan mudah dibaca dalam bahasa Indonesia "
+        "(maksimal 5 poin bullet menggunakan tanda '•') dari patch notes game Aion 2 berikut ini. "
+        "Fokus pada perubahan paling berdampak untuk pemain (event, reward, dungeon, shop, class). "
+        "Langsung tulis poin-poinnya tanpa kalimat pembuka atau penutup.\n\n"
+        f"{content[:8000]}"
+    )
+
+    try:
+        resp = requests.post(
+            endpoint,
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except Exception as e:
+        print(f"Gagal membuat TL;DR AI: {e}")
+        return None
+
+
+def send_to_discord(title, url, content, tldr=None):
+    header = f"## 📢 {title}\n🔗 <{url}>\n\n"
+    if tldr:
+        header += f"### ✨ TL;DR (Ringkasan)\n{tldr}\n\n---\n\n"
+
     full_text = header + content
 
     chunks = []
@@ -145,7 +175,8 @@ def main():
 
     print(f"Patch baru ditemukan: {latest_url}")
     title, content = extract_changelog(latest_url)
-    send_to_discord(title, latest_url, content)
+    tldr = generate_tldr(content)
+    send_to_discord(title, latest_url, content, tldr)
 
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         f.write(latest_url)
